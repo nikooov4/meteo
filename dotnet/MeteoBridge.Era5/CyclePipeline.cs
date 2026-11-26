@@ -113,17 +113,14 @@ internal sealed class CyclePipeline : IDisposable
     public async Task<MapFrame> FrameAsync(int hour, int endHour, bool prefetch, CancellationToken cancellation)
     {
         if (hour < 0 || hour >= index.Hours || endHour <= hour || endHour > index.Hours) throw new ArgumentException("Час вне диапазона архива.");
-        var epoch = index.Start + hour * 3600L;
+        var records = index.Records.GetValueOrDefault(index.Start + hour * 3600L);
+        if (!prefetch && records is not null) Prepare(hour, endHour);
+        return await ReadFrameAsync(records ?? [], cancellation);
+    }
+
+    public async Task<MapFrame> ReadFrameAsync(IReadOnlyList<HourRecord> records, CancellationToken cancellation)
+    {
         Interlocked.Increment(ref requests);
-        if (!index.Records.TryGetValue(epoch, out var records))
-        {
-            var empty = new float[Cells];
-            Array.Fill(empty, float.NaN);
-            var bytes = new byte[Cells * sizeof(float)];
-            Buffer.BlockCopy(empty, 0, bytes, 0, bytes.Length);
-            return new MapFrame(bytes, false, null, []);
-        }
-        if (!prefetch) Prepare(hour, endHour);
         var result = new float[Cells];
         Array.Fill(result, float.NaN);
         var missing = Cells;

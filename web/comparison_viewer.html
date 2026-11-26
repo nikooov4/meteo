@@ -35,8 +35,8 @@
     <div class="brand" aria-hidden="true">M</div><h1>Сравнение осадков</h1>
     <nav aria-label="Разделы сайта"><a href="/">Карта</a><a href="/downloads">Архив</a><a href="/generation">Генерация</a><a href="/comparison" aria-current="page">Сравнение</a></nav>
   </header>
-  <section class="controls" aria-label="Файлы и время">
-    <label>Файл ERA5<select id="archive" disabled></select></label>
+  <section class="controls" aria-label="Источники и время">
+    <label>Архив ERA5<select id="archive" disabled></select></label>
     <label>Прогноз GrathCast<select id="forecast" disabled></select></label>
     <div class="timeline">
       <button id="previous" type="button" aria-label="Предыдущий интервал" disabled>←</button>
@@ -60,7 +60,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const status = get('status');
   const style = window.meteoPrecipitationMap;
   const unit = 'мм за 6 ч';
-  let request, products = [], land;
+  let request, products = [], archives = [], land;
   let redraw = Promise.resolve();
   let syncing = false;
   const formatted = time => time.slice(0,16).replace('T',' ');
@@ -98,10 +98,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     step.disabled = false;
     previous.disabled = index === 0;
     next.disabled = index === 3;
+    const source = archives.find(item=>item.id===archive.value);
     const params = new URLSearchParams({forecast:forecast.value,file:archive.value,step:index});
     notice('Загрузка интервала…');
     const [baseline, comparison] = await Promise.all([
-      archive.value ? api('/api/comparison/frame?'+params,signal,true) : null,
+      source?.coveredHours ? api('/api/comparison/frame?'+params,signal,true) : null,
       api('/api/graphcast/frame?'+new URLSearchParams({id:forecast.value,index}),signal,true)
     ]);
     if (signal.aborted) return;
@@ -111,7 +112,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     await redraw;
     if (signal.aborted) return;
     const hasArchive = baseline && new Float32Array(baseline).some(Number.isFinite);
-    notice(hasArchive ? '' : 'Для этого интервала нет полных шести часов в выбранном архиве ERA5.');
+    notice(hasArchive ? '' : source?.coveredHours
+      ? 'Для этого интервала нет полных шести часов в выбранном архиве ERA5.'
+      : 'В выбранном архиве ERA5 нет данных за период прогноза.');
   }
   function update(action) {
     request?.abort();
@@ -120,13 +123,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     action(signal).catch(error => { if (!signal.aborted) notice(error.message,true); });
   }
   async function loadArchive(signal, preferredArchive = null) {
-    options(archive, [], () => '', 'Поиск совпадающих файлов…');
+    options(archive, [], () => '', 'Поиск часов ERA5…');
     step.disabled = previous.disabled = next.disabled = true;
-    const params = new URLSearchParams({forecast:forecast.value,includeAuto:true});
-    const files = await api('/api/comparison/files?'+params,signal);
+    const params = new URLSearchParams({forecast:forecast.value});
+    if (preferredArchive) params.set('archive',preferredArchive);
+    const catalog = await api('/api/comparison/archives?'+params,signal);
     if (signal.aborted) return;
-    options(archive,files,file=>file.name+' · '+file.coveredHours+' из 24 ч','Скачайте ERA5 за период прогноза');
-    if (files.some(file=>file.id===preferredArchive)) archive.value=preferredArchive;
+    archives = catalog.archives;
+    options(archive,archives,item=>item.name+' · '+item.coveredHours+' из 24 ч','Скачайте ERA5 за период прогноза');
+    archive.value = catalog.selected;
     await selectArchive(signal);
   }
   async function selectArchive(signal) {

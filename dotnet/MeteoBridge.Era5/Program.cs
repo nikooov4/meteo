@@ -141,6 +141,7 @@ static WebApplication CreateApplication(string[] arguments, string root, string?
     app.MapGet("/generation", (Delegate)((HttpContext context) => GraphCastPage("generation_viewer.html", context)));
     app.MapGet("/comparison", (Delegate)((HttpContext context) => GraphCastPage("comparison_viewer.html", context)));
     app.MapGet("/graphcast/map", (string? id) => Results.Redirect(id is null ? "/comparison" : "/comparison?forecast=" + Uri.EscapeDataString(id)));
+    app.MapGet("/api/comparison/archives", (string forecast, string? archive) => comparison.Archives(forecast, archive));
     app.MapGet("/api/comparison/files", (string forecast, bool includeAuto = false) => comparison.Files(forecast, includeAuto));
     app.MapGet("/api/comparison/grid", (string file) => comparison.Grid(file));
     app.MapGet("/api/comparison/frame", async (string forecast, string file, int step, CancellationToken cancellation) =>

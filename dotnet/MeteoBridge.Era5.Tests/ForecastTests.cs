@@ -88,6 +88,40 @@ public sealed class ForecastTests
     }
 
     [Fact]
+    public async Task ComparisonCountsUniqueHoursPerArchiveAndReadsOnlyTheSelectedArchive()
+    {
+        using var folder = new TestDirectory();
+        RasterFixtures.Cycles(folder.At("era5", "e5.oper.fc.sfc.accumu.test.nc"), Day, [0], .010f);
+        var google = RasterFixtures.Flat(folder.At("era5", "era5-arco-lsp-first.nc"), Day.AddHours(1), 3, 2);
+        RasterFixtures.Flat(folder.At("era5", "era5-arco-lsp-second.nc"), Day.AddHours(4), 20, 5);
+        RasterFixtures.Flat(folder.At("era5", "era5-arco-lsp-overlap.nc"), Day.AddHours(7), 2, 5);
+        var grib = Enumerable.Range(1, 6).SelectMany(hour =>
+            RasterFixtures.Grib(Day.AddHours(hour), Enumerable.Repeat(.007f, 6).ToArray())).ToArray();
+        await File.WriteAllBytesAsync(folder.At("era5", "era5-cds-lsp-day.grib"), grib);
+
+        var id = TestData.Forecast(folder);
+        await using var site = await TestSite.StartAsync(folder);
+        var catalog = await site.Get($"/api/comparison/archives?forecast={id}&archive={ArchiveFiles.Id(google)}");
+        Assert.Equal("google", catalog.GetProperty("selected").GetString());
+        var archives = catalog.GetProperty("archives").EnumerateArray().Select(item =>
+            (item.GetProperty("id").GetString(), item.GetProperty("name").GetString(), item.GetProperty("coveredHours").GetInt32()));
+        Assert.Equal(new (string?, string?, int)[]
+        {
+            ("auto", "Автоматически", 23), ("amazon", "Amazon S3", 12),
+            ("google", "Google ARCO", 23), ("cds", "Copernicus CDS", 6)
+        }, archives);
+
+        async Task<float[]> Frame(string archive, int step = 0) =>
+            TestData.Floats(await site.Client.GetByteArrayAsync($"/api/comparison/frame?forecast={id}&file={archive}&step={step}"));
+
+        var cell = (42 + 90) * 360 + 181;
+        Assert.Equal(60.96f, (await Frame("amazon"))[cell], 3);
+        Assert.Equal(21f, (await Frame("google"))[cell], 3);
+        Assert.Equal(42f, (await Frame("cds"))[cell], 3);
+        Assert.All(await Frame("cds", 1), value => Assert.True(float.IsNaN(value)));
+    }
+
+    [Fact]
     public async Task DownloadedLspFilesAreSelectableAndTheirEndDeterminesTheForecast()
     {
         using var folder = new TestDirectory();

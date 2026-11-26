@@ -26,7 +26,12 @@ async function viewer({withArchive = true, selectedArchive = ''} = {}) {
   const coordinates = {latitude:[42],longitude:[2]};
   const forecast = {id:'prediction',name:'prediction.nc',start_utc:'2023-03-24T23:00:00Z'};
   const nextForecast = {id:'next-day',name:'next-day.nc',start_utc:'2023-03-25T23:00:00Z'};
-  const archives = withArchive ? [{id:'observation',name:'observed.nc',coveredHours:24}] : [];
+  const archives = [
+    {id:'auto',name:'Автоматически',coveredHours:withArchive?24:0},
+    {id:'amazon',name:'Amazon S3',coveredHours:withArchive?24:0},
+    {id:'google',name:'Google ARCO',coveredHours:withArchive?6:0},
+    {id:'cds',name:'Copernicus CDS',coveredHours:0}
+  ];
   const location = {search:'?forecast=prediction'+(selectedArchive?'&archive='+selectedArchive:'')};
   const history = {replaceState(_,unused,url) { this.url=url; location.search=new URL(url,'http://localhost').search; }};
   runInNewContext(mapStyle+'\n'+script,{document,window:{},URLSearchParams,Float32Array,AbortController,history,
@@ -44,8 +49,7 @@ async function viewer({withArchive = true, selectedArchive = ''} = {}) {
         return ({
           '/land.json':{geometries:[]},'/api/graphcast/files':[forecast,nextForecast],
           '/api/graphcast/metadata':{...(request.searchParams.get('id')==='next-day'?nextForecast:forecast),...coordinates},
-          '/api/comparison/files':withArchive&&request.searchParams.get('includeAuto')==='true'
-            ? [{id:'auto',name:'Автоматически',coveredHours:24},...archives] : archives
+          '/api/comparison/archives':{archives,selected:request.searchParams.get('archive') || 'auto'}
         })[request.pathname];
       },async arrayBuffer() {
         return new Float32Array([index+(request.pathname.includes('graphcast')?20:10)]).buffer;
@@ -82,10 +86,10 @@ test('switching interval updates both maps on the same grid and precipitation pa
 });
 
 test('selecting a different forecast resets the archive to auto and uses the new forecast time',async()=>{
-  const view = await viewer({selectedArchive:'observation'});
-  assert.equal(view.get('archive').value,'observation');
-  assert.equal(view.history.url,'/comparison?forecast=prediction&archive=observation');
-  assert.equal(view.requests.find(request=>request.pathname==='/api/comparison/frame').searchParams.get('file'),'observation');
+  const view = await viewer({selectedArchive:'google'});
+  assert.equal(view.get('archive').value,'google');
+  assert.equal(view.history.url,'/comparison?forecast=prediction&archive=google');
+  assert.equal(view.requests.find(request=>request.pathname==='/api/comparison/frame').searchParams.get('file'),'google');
   view.get('next').onclick();
   await settle();
   view.get('forecast').value='next-day';
@@ -100,8 +104,28 @@ test('selecting a different forecast resets the archive to auto and uses the new
 
 test('a forecast remains visible when no local archive overlaps',async()=>{
   const view = await viewer({withArchive:false});
-  assert.equal(view.get('archive').disabled,true);
-  assert.match(view.get('status').textContent,/нет полных шести часов/);
+  assert.equal(view.get('archive').disabled,false);
+  assert.equal(view.get('archive').options.length,4);
+  assert.match(view.get('status').textContent,/нет данных за период прогноза/);
   assert.equal(view.rendered.at(-1).data[0][0],20);
   assert.ok(view.requests.every(request=>request.pathname!=='/api/comparison/frame'));
+});
+
+test('comparison lists archive names and coverage, including Copernicus with no matching hours',async()=>{
+  const view = await viewer();
+  const dropdown = view.get('archive');
+  assert.deepEqual(dropdown.options.map(option=>option.label),[
+    'Автоматически · 24 из 24 ч',
+    'Amazon S3 · 24 из 24 ч',
+    'Google ARCO · 6 из 24 ч',
+    'Copernicus CDS · 0 из 24 ч'
+  ]);
+  const frames = view.requests.filter(request=>request.pathname==='/api/comparison/frame').length;
+  dropdown.value='cds';
+  dropdown.onchange();
+  await settle();
+  assert.match(view.get('status').textContent,/нет данных за период прогноза/);
+  assert.equal(view.history.url,'/comparison?forecast=prediction&archive=cds');
+  assert.equal(view.requests.filter(request=>request.pathname==='/api/comparison/frame').length,frames);
+  assert.equal(view.rendered.at(-1).data[0][0],20);
 });

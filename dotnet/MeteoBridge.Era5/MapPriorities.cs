@@ -4,15 +4,15 @@ using System.Text.RegularExpressions;
 namespace MeteoBridge.Era5;
 
 internal sealed record MapPriorityRequest(string[]? Order);
-internal sealed record MapArchive(string Id, string Name, string Format);
+internal sealed record MapArchive(string Id, string Name, string Format, string ShortName);
 
 internal sealed class MapPriorities
 {
     public static readonly MapArchive[] Archives =
     [
-        new("amazon", "Amazon S3 · NCAR ERA5", "NC"),
-        new("google", "Google · ARCO-ERA5", "NC"),
-        new("cds", "Copernicus CDS · ERA5", "GRIB")
+        new("amazon", "Amazon S3 · NCAR ERA5", "NC", "Amazon S3"),
+        new("google", "Google · ARCO-ERA5", "NC", "Google ARCO"),
+        new("cds", "Copernicus CDS · ERA5", "GRIB", "Copernicus CDS")
     ];
     public static string[] DefaultOrder => Archives.Select(archive => archive.Id).ToArray();
     public static string[] EffectiveOrder(string[] order) => order.Length == 0 ? DefaultOrder : order;
