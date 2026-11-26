@@ -9,7 +9,7 @@ const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 const mapStyle = readFileSync(join(__dirname,'../web/assets/precipitation_map.js'),'utf8');
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-async function viewer({withArchive = true} = {}) {
+async function viewer({withArchive = true, selectedArchive = ''} = {}) {
   const elements = new Map();
   const document = {
     addEventListener(name, start) { this.start = start; },
@@ -25,10 +25,12 @@ async function viewer({withArchive = true} = {}) {
   const rendered = [], relayout = [], requests = [];
   const coordinates = {latitude:[42],longitude:[2]};
   const forecast = {id:'prediction',name:'prediction.nc',start_utc:'2023-03-24T23:00:00Z'};
+  const nextForecast = {id:'next-day',name:'next-day.nc',start_utc:'2023-03-25T23:00:00Z'};
   const archives = withArchive ? [{id:'observation',name:'observed.nc',coveredHours:24}] : [];
-  const history = {replaceState(_,unused,url) { this.url=url; }};
+  const location = {search:'?forecast=prediction'+(selectedArchive?'&archive='+selectedArchive:'')};
+  const history = {replaceState(_,unused,url) { this.url=url; location.search=new URL(url,'http://localhost').search; }};
   runInNewContext(mapStyle+'\n'+script,{document,window:{},URLSearchParams,Float32Array,AbortController,history,
-    location:{search:'?forecast=prediction'},
+    location,
     Option:class {constructor(label,value){this.label=label;this.value=value;}},
     Plotly:{
       async react(map, traces, layout) { rendered.push({id:map.id,data:traces[0].z,scale:layout.coloraxis,traces,layout}); },
@@ -40,9 +42,10 @@ async function viewer({withArchive = true} = {}) {
       const index = Number(request.searchParams.get('index') ?? request.searchParams.get('step'));
       return {ok:true,async json() {
         return ({
-          '/land.json':{geometries:[]},'/api/graphcast/files':[forecast],
-          '/api/graphcast/metadata':{...forecast,...coordinates},
-          '/api/comparison/files':archives
+          '/land.json':{geometries:[]},'/api/graphcast/files':[forecast,nextForecast],
+          '/api/graphcast/metadata':{...(request.searchParams.get('id')==='next-day'?nextForecast:forecast),...coordinates},
+          '/api/comparison/files':withArchive&&request.searchParams.get('includeAuto')==='true'
+            ? [{id:'auto',name:'Автоматически',coveredHours:24},...archives] : archives
         })[request.pathname];
       },async arrayBuffer() {
         return new Float32Array([index+(request.pathname.includes('graphcast')?20:10)]).buffer;
@@ -66,7 +69,9 @@ test('switching interval updates both maps on the same grid and precipitation pa
   assert.equal(archive.scale.colorbar.title.text,'мм за 6 ч');
   assert.equal(archive.traces[1].line.color,'#49556b');
   assert.equal(view.get('interval').textContent,'2023-03-24 23:00 → 2023-03-25 05:00 UTC');
-  assert.equal(view.history.url,'/comparison?forecast=prediction&archive=observation');
+  assert.equal(view.get('archive').value,'auto');
+  assert.equal(view.history.url,'/comparison?forecast=prediction');
+  assert.equal(view.requests.find(request=>request.pathname==='/api/comparison/frame').searchParams.get('file'),'auto');
   view.get('next').onclick();
   await settle();
   assert.deepEqual(view.rendered.slice(-2).map(frame=>frame.data[0][0]),[11,21]);
@@ -74,6 +79,23 @@ test('switching interval updates both maps on the same grid and precipitation pa
   await view.get('archive-map').events.plotly_relayout({'xaxis.range[0]':1,'autosize':true});
   assert.equal(view.relayout[0].id,'forecast-map');
   assert.deepEqual(Object.entries(view.relayout[0].changes),[['xaxis.range[0]',1]]);
+});
+
+test('selecting a different forecast resets the archive to auto and uses the new forecast time',async()=>{
+  const view = await viewer({selectedArchive:'observation'});
+  assert.equal(view.get('archive').value,'observation');
+  assert.equal(view.history.url,'/comparison?forecast=prediction&archive=observation');
+  assert.equal(view.requests.find(request=>request.pathname==='/api/comparison/frame').searchParams.get('file'),'observation');
+  view.get('next').onclick();
+  await settle();
+  view.get('forecast').value='next-day';
+  view.get('forecast').onchange();
+  await settle();
+  assert.equal(view.get('archive').value,'auto');
+  assert.equal(view.history.url,'/comparison?forecast=next-day');
+  assert.equal(view.get('interval').textContent,'2023-03-25 23:00 → 2023-03-26 05:00 UTC');
+  const request = view.requests.filter(request=>request.pathname==='/api/comparison/frame').at(-1);
+  assert.deepEqual(Object.fromEntries(request.searchParams),{forecast:'next-day',file:'auto',step:'0'});
 });
 
 test('a forecast remains visible when no local archive overlaps',async()=>{

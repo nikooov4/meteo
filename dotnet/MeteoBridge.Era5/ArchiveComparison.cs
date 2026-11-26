@@ -5,29 +5,38 @@ internal sealed record ComparisonFile(string Id, string Name, string Format, str
 
 internal sealed class ArchiveComparison(string data, string root, ArchiveSession session, GraphCastService graphcast)
 {
-    public ComparisonFile[] Files(string forecast)
+    private const string Automatic = "auto";
+    private const int ForecastHours = ForecastNetCdf.Steps * ForecastNetCdf.StepHours;
+
+    public ComparisonFile[] Files(string forecast, bool includeAuto = false)
     {
         var first = ForecastStart(forecast);
-        if (Era5Index.Files(data).Length == 0) return [];
-        var index = session.ForViewer().Index;
+        var index = LocalIndex();
+        if (index is null) return [];
         var hours = new Dictionary<SourceFile, List<long>>();
-        for (var epoch = first; epoch < first + 86400; epoch += 3600)
+        var last = first + ForecastHours * 3600L;
+        var coveredHours = 0;
+        for (var epoch = first; epoch < last; epoch += 3600)
         {
             if (!index.Records.TryGetValue(epoch, out var records)) continue;
+            coveredHours++;
             foreach (var source in records.Select(record => index.Cycles[record.Key].Source).Distinct())
             {
                 if (!hours.TryGetValue(source, out var covered)) hours[source] = covered = [];
                 covered.Add(epoch);
             }
         }
-        return hours.Select(pair => new ComparisonFile(ArchiveFiles.Id(pair.Key.Path), pair.Key.Name, pair.Key.Format,
+        var files = hours.Select(pair => new ComparisonFile(ArchiveFiles.Id(pair.Key.Path), pair.Key.Name, pair.Key.Format,
             Era5Index.Iso(pair.Value[0]), Era5Index.Iso(pair.Value[^1] + 3600), pair.Value.Count))
-            .OrderByDescending(file => file.CoveredHours).ThenBy(file => file.Name, StringComparer.Ordinal).ToArray();
+            .OrderByDescending(file => file.CoveredHours).ThenBy(file => file.Name, StringComparer.Ordinal);
+        return includeAuto && coveredHours > 0
+            ? [new(Automatic, "Автоматически", "ERA5", Era5Index.Iso(first), Era5Index.Iso(last), coveredHours), .. files]
+            : files.ToArray();
     }
 
     public object Grid(string file)
     {
-        _ = Find(file);
+        if (file != Automatic) _ = Find(file);
         var grid = ForecastNetCdf.MapGrid;
         return new { latitude = grid.Latitude, longitude = grid.Longitude };
     }
@@ -36,7 +45,9 @@ internal sealed class ArchiveComparison(string data, string root, ArchiveSession
     {
         if (step < 0 || step >= ForecastNetCdf.Steps) throw new ArgumentException("Кадр сравнения: 0..3.");
         var first = ForecastStart(forecast) + step * ForecastNetCdf.StepHours * 3600L;
-        var index = Open(file);
+        var index = file == Automatic ? LocalIndex() : Open(file);
+        if (index is null)
+            return ToBytes(EmptyFrame(ForecastNetCdf.Rows * ForecastNetCdf.Columns));
         using var pipeline = new CyclePipeline(index, root, 1, 2, ForecastNetCdf.MapGrid);
         var sums = await AccumulateAsync(first, index, pipeline, cancellation);
         return ToBytes(sums);
@@ -79,6 +90,8 @@ internal sealed class ArchiveComparison(string data, string root, ArchiveSession
 
     private long ForecastStart(string forecast) =>
         DateTimeOffset.Parse(graphcast.Metadata(forecast).GetProperty("start_utc").GetString()!).ToUnixTimeSeconds();
+
+    private Era5Index? LocalIndex() => Era5Index.Files(data).Length == 0 ? null : session.ForViewer().Index;
 
     private string Find(string id) => Era5Index.Files(data).SingleOrDefault(path => ArchiveFiles.Id(path) == id)
             ?? throw new ArgumentException("Файл ERA5 не найден. Обновите список архивов.");

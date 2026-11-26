@@ -119,14 +119,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     const signal = request.signal;
     action(signal).catch(error => { if (!signal.aborted) notice(error.message,true); });
   }
-  async function loadArchive(signal) {
+  async function loadArchive(signal, preferredArchive = null) {
     options(archive, [], () => '', 'Поиск совпадающих файлов…');
     step.disabled = previous.disabled = next.disabled = true;
-    const files = await api('/api/comparison/files?forecast='+encodeURIComponent(forecast.value),signal);
+    const params = new URLSearchParams({forecast:forecast.value,includeAuto:true});
+    const files = await api('/api/comparison/files?'+params,signal);
     if (signal.aborted) return;
-    const params = new URLSearchParams(location.search);
     options(archive,files,file=>file.name+' · '+file.coveredHours+' из 24 ч','Скачайте ERA5 за период прогноза');
-    if (files.some(file=>file.id===params.get('archive'))) archive.value=params.get('archive');
+    if (files.some(file=>file.id===preferredArchive)) archive.value=preferredArchive;
     await selectArchive(signal);
   }
   async function selectArchive(signal) {
@@ -135,7 +135,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (signal.aborted) return;
     Object.assign(products.find(file=>file.id===forecast.value),selected);
     const params = new URLSearchParams({forecast:forecast.value});
-    if (archive.value) params.set('archive',archive.value);
+    if (archive.value && archive.value !== 'auto') params.set('archive',archive.value);
     history.replaceState(null,'','/comparison?'+params);
     await render(signal);
   }
@@ -154,14 +154,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     }));
     options(forecast,products,file=>file.name+' · '+formatted(file.start_utc)+' UTC','Нет сохранённых прогнозов');
     if (!products.length) { notice('Создайте прогноз на вкладке «Генерация».'); return; }
-    const requested = new URLSearchParams(location.search).get('forecast');
+    const initial = new URLSearchParams(location.search);
+    const requested = initial.get('forecast');
     if (products.some(file=>file.id===requested)) forecast.value=requested;
     forecast.onchange = () => { step.value='0'; update(loadArchive); };
     archive.onchange = () => update(selectArchive);
     step.oninput = () => update(render);
     previous.onclick = () => { step.stepDown(); update(render); };
     next.onclick = () => { step.stepUp(); update(render); };
-    update(loadArchive);
+    update(signal => loadArchive(signal,initial.get('archive')));
   } catch (error) { notice(error.message,true); }
 });
 </script>

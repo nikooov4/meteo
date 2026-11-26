@@ -65,6 +65,29 @@ public sealed class ForecastTests
     }
 
     [Fact]
+    public async Task AutomaticComparisonJoinsLocalFilesAcrossAFrameAndLeavesGapsEmpty()
+    {
+        using var folder = new TestDirectory();
+        var a = RasterFixtures.Flat(folder.At("era5", "era5-arco-lsp-first.nc"), Day.AddHours(1), 3, 2);
+        RasterFixtures.Flat(folder.At("era5", "era5-arco-lsp-second.nc"), Day.AddHours(4), 20, 5);
+        RasterFixtures.Flat(folder.At("era5", "era5-arco-lsp-overlap.nc"), Day.AddHours(7), 2, 5);
+        var id = TestData.Forecast(folder);
+        await using var site = await TestSite.StartAsync(folder);
+        var options = await site.Get($"/api/comparison/files?forecast={id}&includeAuto=true");
+        Assert.Equal("auto", options[0].GetProperty("id").GetString());
+        Assert.Equal(23, options[0].GetProperty("coveredHours").GetInt32());
+        Assert.Equal(Day, options[0].GetProperty("startUtc").GetDateTimeOffset());
+        Assert.Equal(Day.AddDays(1), options[0].GetProperty("endUtc").GetDateTimeOffset());
+        var auto = $"/api/comparison/frame?forecast={id}&file=auto&step=";
+        var joined = TestData.Floats(await site.Client.GetByteArrayAsync(auto + "0"));
+        Assert.Equal(21f, joined[(42 + 90) * 360 + 180], 4);
+        Assert.Contains(joined, float.IsNaN);
+        Assert.All(TestData.Floats(await site.Client.GetByteArrayAsync(auto + "3")), value => Assert.True(float.IsNaN(value)));
+        Assert.All(TestData.Floats(await site.Client.GetByteArrayAsync(
+            $"/api/comparison/frame?forecast={id}&file={ArchiveFiles.Id(a)}&step=0")), value => Assert.True(float.IsNaN(value)));
+    }
+
+    [Fact]
     public async Task DownloadedLspFilesAreSelectableAndTheirEndDeterminesTheForecast()
     {
         using var folder = new TestDirectory();
