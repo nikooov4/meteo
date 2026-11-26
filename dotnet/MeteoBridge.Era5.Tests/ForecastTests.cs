@@ -43,11 +43,18 @@ public sealed class ForecastTests
         Assert.Equal(24, files[0].GetProperty("coveredHours").GetInt32());
         Assert.Equal(5, files[1].GetProperty("coveredHours").GetInt32());
         Assert.Equal(ArchiveFiles.Id(first), files[0].GetProperty("id").GetString());
+        var grid = await site.Get("/api/comparison/grid?file=" + ArchiveFiles.Id(first));
+        var metadata = await site.Get("/api/graphcast/metadata?id=" + id);
+        Assert.True(JsonElement.DeepEquals(grid.GetProperty("latitude"), metadata.GetProperty("latitude")));
+        Assert.True(JsonElement.DeepEquals(grid.GetProperty("longitude"), metadata.GetProperty("longitude")));
         var baseline = "/api/comparison/frame?forecast=" + id + "&file=";
         for (var step = 0; step < 4; step++)
         {
             var frame = TestData.Floats(await site.Client.GetByteArrayAsync(baseline + ArchiveFiles.Id(first) + "&step=" + step));
-            Assert.Equal(new float[] {0, 12, 30, 0, 12, 30}, frame);
+            Assert.Equal(181 * 360, frame.Length);
+            var origin = (42 + 90) * 360 + 180;
+            Assert.Equal(new float[] { 0, 12, 30 }, frame[(origin - 1)..(origin + 2)]);
+            Assert.True(float.IsNaN(frame[origin + 2]));
             var prediction = TestData.Floats(await site.Client.GetByteArrayAsync($"/api/graphcast/frame?id={id}&index={step}"));
             Assert.Equal(181 * 360, prediction.Length);
             Assert.Equal(step, prediction[0]);

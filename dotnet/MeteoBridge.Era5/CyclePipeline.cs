@@ -13,6 +13,7 @@ internal sealed class CyclePipeline : IDisposable
     }
 
     private readonly Era5Index index;
+    private readonly PlaybackGrid? target;
     private readonly ReaderPool pool;
     private readonly int capacity;
     private readonly object gate = new();
@@ -25,9 +26,13 @@ internal sealed class CyclePipeline : IDisposable
     private double readSeconds;
     private bool disposed;
 
-    public CyclePipeline(Era5Index index, string root, int workers, int capacity)
+    public int Cells { get; }
+
+    public CyclePipeline(Era5Index index, string root, int workers, int capacity, PlaybackGrid? target = null)
     {
         this.index = index;
+        this.target = target;
+        Cells = target is null ? index.Cells : checked(target.Latitude.Length * target.Longitude.Length);
         this.capacity = capacity;
         frameReaders = new SemaphoreSlim(capacity);
         pool = new ReaderPool(root, workers);
@@ -37,7 +42,9 @@ internal sealed class CyclePipeline : IDisposable
     private async Task<byte[]> LoadAsync(string key, CancellationToken cancellation)
     {
         var started = Stopwatch.GetTimestamp();
-        var payload = await pool.ReadAsync(index.Cycles[key], cancellation);
+        var cycle = index.Cycles[key];
+        if (target is not null) cycle = cycle with { Latitude = target.Latitude, Longitude = target.Longitude };
+        var payload = await pool.ReadAsync(cycle, cancellation);
         lock (gate)
         {
             reads++;
@@ -110,16 +117,16 @@ internal sealed class CyclePipeline : IDisposable
         Interlocked.Increment(ref requests);
         if (!index.Records.TryGetValue(epoch, out var records))
         {
-            var empty = new float[index.Cells];
+            var empty = new float[Cells];
             Array.Fill(empty, float.NaN);
-            var bytes = new byte[index.Cells * 4];
+            var bytes = new byte[Cells * sizeof(float)];
             Buffer.BlockCopy(empty, 0, bytes, 0, bytes.Length);
             return new MapFrame(bytes, false, null, []);
         }
         if (!prefetch) Prepare(hour, endHour);
-        var result = new float[index.Cells];
+        var result = new float[Cells];
         Array.Fill(result, float.NaN);
-        var missing = index.Cells;
+        var missing = Cells;
         var sources = new List<FrameSource>();
         long? primaryCycle = null;
         foreach (var record in records)
@@ -156,7 +163,7 @@ internal sealed class CyclePipeline : IDisposable
             for (var cell = 0; cell < result.Length; cell++)
             {
                 if (float.IsFinite(result[cell])) continue;
-                var sample = BitConverter.ToSingle(cycle, (record.Step * index.Cells + cell) * 4);
+                var sample = BitConverter.ToSingle(cycle, (record.Step * Cells + cell) * sizeof(float));
                 if (!float.IsFinite(sample)) continue;
                 result[cell] = sample;
                 contributed++;
@@ -166,9 +173,9 @@ internal sealed class CyclePipeline : IDisposable
             missing -= contributed;
             sources.Add(new FrameSource(source.Name, source.Format, contributed));
         }
-        var frame = new byte[index.Cells * 4];
+        var frame = new byte[Cells * sizeof(float)];
         Buffer.BlockCopy(result, 0, frame, 0, frame.Length);
-        return new MapFrame(frame, missing < index.Cells, primaryCycle, sources.ToArray());
+        return new MapFrame(frame, missing < Cells, primaryCycle, sources.ToArray());
     }
 
     public object Metrics()

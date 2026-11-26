@@ -41,7 +41,7 @@ public sealed class ProjectTests
         RasterFixtures.Flat(folder.At("era5","archive.nc"),new DateTimeOffset(2023,1,1,7,0,0,TimeSpan.Zero),24,2);
         await using var site = await TestSite.StartAsync(folder,binary:Path.Combine(deploy,Path.GetFileName(TestSite.Binary)),root:deploy);
         Assert.Equal(deploy,(await site.Get("/health")).GetProperty("project_root").GetString());
-        foreach (var route in new[] {"/","/downloads","/generation","/comparison","/plotly.min.js","/land.json"})
+        foreach (var route in new[] {"/","/downloads","/generation","/comparison","/plotly.min.js","/land.json","/precipitation-map.js"})
         {
             using var response = await site.Client.GetAsync(route);
             response.EnsureSuccessStatusCode();

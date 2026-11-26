@@ -7,7 +7,7 @@
 <title>Сравнение · Атлас осадков</title>
 <style>
   *{box-sizing:border-box}body{margin:0;background:#edf3f8;color:#142b41;font:15px "Segoe UI",Arial,sans-serif}
-  main{max-width:1600px;margin:auto;padding:24px}header{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:18px}
+  main{max-width:1920px;margin:auto;padding:24px}header{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:18px}
   .brand{display:grid;place-items:center;width:42px;height:42px;border-radius:12px;background:#153b60;color:white;font-weight:700}
   h1,h2,p{margin:0}h1{font-size:25px}h2{font-size:16px}.muted{color:#506579}
   nav{display:flex;flex-wrap:wrap;padding:5px;background:#f6f9fc;border:1px solid #d0dce7;border-radius:14px;margin-left:auto}
@@ -20,12 +20,14 @@
   .timeline{grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap;gap:10px}
   .timeline input{min-width:100px;max-width:260px;flex:1;accent-color:#153b60}output{font-variant-numeric:tabular-nums}
   #status{grid-column:1/-1;color:#506579}#status[data-error]{color:#a42326}
-  .maps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}article{overflow:hidden}
-  article>div:first-child{padding:13px 14px;display:flex;justify-content:space-between;gap:6px 12px;flex-wrap:wrap}
-  .plot{width:100%;height:clamp(200px,28vw,440px);background:#e8f0f6}
-  @media(max-width:740px){main{padding:14px}nav{margin-left:0}.controls,.maps{grid-template-columns:1fr}.plot{height:clamp(210px,52vw,450px)}}
+  .maps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+  article{overflow:hidden;container-type:inline-size}
+  .map-heading{padding:12px 14px;display:grid;gap:4px;border-bottom:1px solid #e4edf3}
+  .plot{width:100%;height:calc(50cqw - 30px);background:white}
+  @media(max-width:740px){main{padding:14px}nav{margin-left:0}.controls,.maps{grid-template-columns:1fr}}
 </style>
 <script src="/plotly.min.js" defer></script>
+<script src="/precipitation-map.js" defer></script>
 </head>
 <body>
 <main>
@@ -45,8 +47,8 @@
     <p id="status" role="status">Загрузка сохранённых прогнозов…</p>
   </section>
   <section class="maps" aria-label="Карты осадков">
-    <article><div><h2>Архив ERA5</h2><span class="muted">Крупномасштабные осадки · мм за 6 ч</span></div><div id="archive-map" class="plot"></div></article>
-    <article><div><h2>Прогноз GrathCast</h2><span class="muted">Суммарные осадки · мм за 6 ч</span></div><div id="forecast-map" class="plot"></div></article>
+    <article><div class="map-heading"><h2>Архив ERA5</h2><span class="muted">Крупномасштабные осадки · мм за 6 ч</span></div><div id="archive-map" class="plot"></div></article>
+    <article><div class="map-heading"><h2>Прогноз GrathCast</h2><span class="muted">Суммарные осадки · мм за 6 ч</span></div><div id="forecast-map" class="plot"></div></article>
   </section>
 </main>
 <script>
@@ -56,7 +58,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   const maps = [get('archive-map'), get('forecast-map')];
   const previous = get('previous'), next = get('next');
   const status = get('status');
-  let request, products = [], land, grid;
+  const style = window.meteoPrecipitationMap;
+  const unit = 'мм за 6 ч';
+  let request, products = [], land;
   let redraw = Promise.resolve();
   let syncing = false;
   const formatted = time => time.slice(0,16).replace('T',' ');
@@ -77,34 +81,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     select.disabled = files.length === 0;
   }
   function draw(map, coordinates, buffer) {
-    const z = buffer ? new Float32Array(buffer) : [];
     const lat = coordinates.latitude, lon = coordinates.longitude;
-    const rows = lat.map((_,i) => buffer ? Array.from(z.subarray(i*lon.length,(i+1)*lon.length), value => Number.isFinite(value) ? value : null) : []);
-    return Plotly.react(map, [
-      {type:'heatmap',x:lon,y:lat,z:rows,coloraxis:'coloraxis',hoverongaps:false,connectgaps:false,
-        hovertemplate:'%{y:.2f}°, %{x:.2f}°<br>%{z:.2f} мм за 6 ч<extra></extra>'},
-      {type:'scatter',x:land.longitude,y:land.latitude,mode:'lines',line:{color:'#52687b',width:.6},hoverinfo:'skip',showlegend:false}
-    ], {
-      margin:{l:5,r:46,t:4,b:4},paper_bgcolor:'#e8f0f6',plot_bgcolor:'#e8f0f6',dragmode:'pan',uirevision:'comparison',
-      xaxis:{visible:false,range:[-180,180],minallowed:-180,maxallowed:180},
-      yaxis:{visible:false,range:[-90,90],minallowed:-90,maxallowed:90,scaleanchor:'x'},
-      coloraxis:{cmin:0,cmax:50,colorscale:'Blues',colorbar:{thickness:9,len:.9,outlinewidth:0}}
-    }, {responsive:true,displayModeBar:false,scrollZoom:true});
-  }
-  function coastlines(data) {
-    const latitude = [], longitude = [];
-    for (const geometry of data.geometries) {
-      const polygons = geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates;
-      for (const polygon of polygons) for (const ring of polygon) {
-        let last;
-        for (const [x,y] of ring) {
-          if (last !== undefined && Math.abs(x-last)>180) { latitude.push(null); longitude.push(null); }
-          longitude.push(x); latitude.push(y); last=x;
-        }
-        latitude.push(null); longitude.push(null);
-      }
-    }
-    return {latitude,longitude};
+    if (buffer && buffer.byteLength !== lat.length * lon.length * Float32Array.BYTES_PER_ELEMENT)
+      throw Error('Неполный кадр осадков.');
+    const z = buffer ? new Float32Array(buffer) : null;
+    const rows = z ? lat.map((_,i) => z.subarray(i*lon.length,(i+1)*lon.length)) : [];
+    return Plotly.react(map,style.traces(coordinates,land,rows,unit),style.layout(style.world,unit),
+      {responsive:true,displayModeBar:false,scrollZoom:true});
   }
   async function render(signal) {
     const metadata = products.find(file => file.id === forecast.value);
@@ -122,9 +105,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       api('/api/graphcast/frame?'+new URLSearchParams({id:forecast.value,index}),signal,true)
     ]);
     if (signal.aborted) return;
-    const archiveGrid = grid || metadata;
     redraw = redraw.catch(() => {}).then(() => {
-      if (!signal.aborted) return Promise.all([draw(maps[0],archiveGrid,baseline),draw(maps[1],metadata,comparison)]);
+      if (!signal.aborted) return Promise.all([draw(maps[0],metadata,baseline),draw(maps[1],metadata,comparison)]);
     });
     await redraw;
     if (signal.aborted) return;
@@ -138,7 +120,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     action(signal).catch(error => { if (!signal.aborted) notice(error.message,true); });
   }
   async function loadArchive(signal) {
-    grid = null;
     options(archive, [], () => '', 'Поиск совпадающих файлов…');
     step.disabled = previous.disabled = next.disabled = true;
     const files = await api('/api/comparison/files?forecast='+encodeURIComponent(forecast.value),signal);
@@ -151,10 +132,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   async function selectArchive(signal) {
     step.disabled = previous.disabled = next.disabled = true;
     const selected = await api('/api/graphcast/metadata?id='+encodeURIComponent(forecast.value),signal);
-    const coordinates = archive.value ? await api('/api/comparison/grid?file='+encodeURIComponent(archive.value),signal) : null;
     if (signal.aborted) return;
     Object.assign(products.find(file=>file.id===forecast.value),selected);
-    grid = coordinates;
     const params = new URLSearchParams({forecast:forecast.value});
     if (archive.value) params.set('archive',archive.value);
     history.replaceState(null,'','/comparison?'+params);
@@ -162,7 +141,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
   try {
     const [files, coastline] = await Promise.all([api('/api/graphcast/files'),api('/land.json')]);
-    land = coastlines(coastline);
+    land = style.coastlines(coastline);
     products = files;
     const blank = {latitude:[],longitude:[]};
     await Promise.all(maps.map(map=>draw(map,blank,null)));

@@ -164,6 +164,13 @@ static WebApplication CreateApplication(string[] arguments, string root, string?
     app.MapPost("/api/archive/cancel", (DownloadRequest request) => downloads.Cancel(request.Key));
     app.MapGet("/grid", () => new { latitude = session.Current.Index.Latitude, longitude = session.Current.Index.Longitude });
     app.MapGet("/land.json", () => Results.File(Path.Combine(AppContext.BaseDirectory, "Assets", "land.json"), "application/json"));
+    app.MapGet("/precipitation-map.js", (HttpContext context) =>
+    {
+        var source = Path.Combine(root, "web", "assets", "precipitation_map.js");
+        context.Response.Headers.CacheControl = "no-cache";
+        return Results.File(File.Exists(source) ? source : Path.Combine(AppContext.BaseDirectory, "Assets", "precipitation_map.js"),
+            "text/javascript");
+    });
     app.MapGet("/plotly.min.js", () =>
     {
         var path = Environment.GetEnvironmentVariable("METEOBRIDGE_PLOTLY_JS")

@@ -28,36 +28,15 @@ internal static class MapPage
                   fetch(window.meteoMapInfo.grid_api).then(response => response.json()),
                   fetch('/land.json').then(response => response.json())
                 ]);
-                const longitude = [], latitude = [];
-                for (const geometry of land.geometries) {
-                  const polygons = geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates;
-                  for (const polygon of polygons) for (const ring of polygon) {
-                    let previous = null;
-                    for (const [lon, lat] of ring) {
-                      if (previous !== null && Math.abs(lon-previous)>180) { longitude.push(null); latitude.push(null); }
-                      longitude.push(lon); latitude.push(lat); previous=lon;
-                    }
-                    longitude.push(null); latitude.push(null);
-                  }
-                }
-                const bbox = window.meteoMapInfo.bbox;
+                const style = window.meteoPrecipitationMap;
+                const units = 'мм за час';
                 const plot = document.getElementById('era5-plot');
-                await Plotly.newPlot(plot, [
-                  {type:'heatmap', x:grid.longitude, y:grid.latitude,
-                   z:grid.latitude.map(() => grid.longitude.map(() => null)),
-                   coloraxis:'coloraxis', zsmooth:false, connectgaps:false, hoverongaps:false,
-                   hovertemplate:'%{y:.2f}°N, %{x:.2f}°E<br>%{z:.4f} mm за час<extra></extra>'},
-                  {type:'scatter', x:longitude, y:latitude, mode:'lines',
-                   line:{color:'#49556b', width:.8}, hoverinfo:'skip', showlegend:false}
-                ], {
-                  title:{text:'Осадки · LSP', font:{size:15}, x:.01},
-                  font:{family:'Segoe UI, Arial'}, dragmode:'pan', uirevision:'keep-map-zoom',
-                  paper_bgcolor:'#ffffff', plot_bgcolor:'#edf5fa',
-                  margin:{l:8,r:68,t:62,b:4},
-                  coloraxis:{cmin:0,cmax:50,colorbar:{title:{text:'мм за час',font:{size:10}},thickness:9,len:.82,outlinewidth:0}},
-                  xaxis:{visible:false,range:bbox.slice(0,2),domain:[0,1],minallowed:bbox[0],maxallowed:bbox[1]},
-                  yaxis:{visible:false,range:bbox.slice(2,4),domain:[0,1],minallowed:bbox[2],maxallowed:bbox[3]}
-                }, {displayModeBar:false,responsive:false,scrollZoom:true,doubleClick:false});
+                const layout = style.layout(window.meteoMapInfo.bbox, units);
+                layout.title = {text:'Осадки · LSP',font:{size:15},x:.01};
+                layout.margin.t = 62;
+                const rows = grid.latitude.map(() => grid.longitude.map(() => null));
+                await Plotly.newPlot(plot,style.traces(grid,style.coastlines(land),rows,units),layout,
+                  {displayModeBar:false,responsive:false,scrollZoom:true,doubleClick:false});
                 window.initMeteoMap(plot);
               } catch(error) { document.getElementById('map-status').textContent=error.message; }
             }, {once:true});

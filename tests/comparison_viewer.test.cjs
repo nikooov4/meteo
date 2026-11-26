@@ -6,6 +6,7 @@ const {runInNewContext} = require('node:vm');
 
 const html = readFileSync(join(__dirname,'../web/comparison_viewer.html'),'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+const mapStyle = readFileSync(join(__dirname,'../web/assets/precipitation_map.js'),'utf8');
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
 async function viewer({withArchive = true} = {}) {
@@ -26,11 +27,11 @@ async function viewer({withArchive = true} = {}) {
   const forecast = {id:'prediction',name:'prediction.nc',start_utc:'2023-03-24T23:00:00Z'};
   const archives = withArchive ? [{id:'observation',name:'observed.nc',coveredHours:24}] : [];
   const history = {replaceState(_,unused,url) { this.url=url; }};
-  runInNewContext(script,{document,URLSearchParams,Float32Array,AbortController,history,
+  runInNewContext(mapStyle+'\n'+script,{document,window:{},URLSearchParams,Float32Array,AbortController,history,
     location:{search:'?forecast=prediction'},
     Option:class {constructor(label,value){this.label=label;this.value=value;}},
     Plotly:{
-      async react(map, traces, layout) { rendered.push({id:map.id,data:traces[0].z,scale:layout.coloraxis}); },
+      async react(map, traces, layout) { rendered.push({id:map.id,data:traces[0].z,scale:layout.coloraxis,traces,layout}); },
       async relayout(map, changes) { relayout.push({id:map.id,changes}); }
     },
     async fetch(url) {
@@ -40,7 +41,7 @@ async function viewer({withArchive = true} = {}) {
       return {ok:true,async json() {
         return ({
           '/land.json':{geometries:[]},'/api/graphcast/files':[forecast],
-          '/api/graphcast/metadata':{...forecast,...coordinates},'/api/comparison/grid':coordinates,
+          '/api/graphcast/metadata':{...forecast,...coordinates},
           '/api/comparison/files':archives
         })[request.pathname];
       },async arrayBuffer() {
@@ -52,10 +53,18 @@ async function viewer({withArchive = true} = {}) {
   return {get:id=>document.getElementById(id),rendered,relayout,requests,history};
 }
 
-test('switching interval updates both maps on one timeline and scale',async()=>{
+test('switching interval updates both maps on the same grid and precipitation palette',async()=>{
   const view = await viewer();
   assert.deepEqual(view.rendered.slice(-2).map(frame=>[frame.id,frame.data[0][0],frame.scale.cmax]),
     [['archive-map',10,50],['forecast-map',20,50]]);
+  const [archive, forecast] = view.rendered.slice(-2);
+  assert.deepEqual(archive.traces[0].x,forecast.traces[0].x);
+  assert.deepEqual(archive.traces[0].y,forecast.traces[0].y);
+  assert.deepEqual(archive.layout,forecast.layout);
+  assert.equal(archive.layout.plot_bgcolor,'#edf5fa');
+  assert.equal(archive.scale.colorscale[0][1],'#edf5fa');
+  assert.equal(archive.scale.colorbar.title.text,'мм за 6 ч');
+  assert.equal(archive.traces[1].line.color,'#49556b');
   assert.equal(view.get('interval').textContent,'2023-03-24 23:00 → 2023-03-25 05:00 UTC');
   assert.equal(view.history.url,'/comparison?forecast=prediction&archive=observation');
   view.get('next').onclick();

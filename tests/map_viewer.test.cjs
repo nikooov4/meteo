@@ -6,6 +6,7 @@ const { runInNewContext } = require('node:vm');
 
 const html = readFileSync(join(__dirname, '../web/map_viewer.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+const mapStyle = readFileSync(join(__dirname, '../web/assets/precipitation_map.js'), 'utf8');
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
 async function createViewer(width = 1200, {sourceAt = () => [{Name:'осадки.nc',Format:'NetCDF',Cells:1}], animate = false,
@@ -74,7 +75,7 @@ async function createViewer(width = 1200, {sourceAt = () => [{Name:'осадки
     document.fullscreenElement = player; events.get('fullscreenchange')();
   };
   const window = {matchMedia: () => ({matches: reducedMotion}),location:{href:'/'}};
-  runInNewContext(script.replace('__MAP_INFO_JSON__', JSON.stringify(info)), {
+  runInNewContext(mapStyle+'\n'+script.replace('__MAP_INFO_JSON__', JSON.stringify(info)), {
     window, document, URLSearchParams, AbortController, DOMException, Float32Array,
     setTimeout(callback, delay) { const handle = ++timerId; timers.set(handle, { callback, delay }); return handle; },
     requestAnimationFrame: animate ? callback => setImmediate(() => callback(animationTime += 40)) : undefined,

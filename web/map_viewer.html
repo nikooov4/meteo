@@ -125,6 +125,7 @@
     #frame-source { top: 54px; left: 12px; right: 12px; font-size: 12px; text-align: left; }
   }
 </style>
+<script src="/precipitation-map.js"></script>
 <script>
 window.meteoMapInfo = __MAP_INFO_JSON__;
 window.initMeteoMap = function(gd) {
@@ -401,7 +402,7 @@ window.initMeteoMap = function(gd) {
       if (token !== frameToken) return;
       const values = {z:[rows]};
       if (cached.grid) { values.x = [cached.grid.longitude]; values.y = [cached.grid.latitude];
-        values.hovertemplate = ['%{y:.2f}°N, %{x:.2f}°E<br>%{z:.4f} мм за час<extra></extra>']; }
+        values.hovertemplate = [window.meteoPrecipitationMap.hover('мм за час')]; }
       await Plotly.update(gd, values, {'title.text':title, 'coloraxis.showscale':cached.available,
         'coloraxis.colorbar.title.text':'мм за час'}, [0]);
       displayedFrame = cached; displayedIndex = i;
@@ -638,10 +639,7 @@ window.initMeteoMap = function(gd) {
         prioritySemantics();
       }
       const top=catalog.color_max_mm;
-      const thresholds=[[0,'#edf5fa'],[.1,'#bee8ed'],[.5,'#61c9ae'],[1,'#3d9bd3'],[2,'#4865bd'],[5,'#8b4ca8'],[10,'#cf6896'],[20,'#e6a34b']];
-      const colors=thresholds.filter(t=>t[0]<top).map(t=>[t[0]/top,t[1]]);
-      colors.push([1,(thresholds.find(t=>t[0]>=top)||thresholds.at(-1))[1]]);
-      await Plotly.relayout(gd,{'coloraxis.cmax':top,'coloraxis.colorscale':colors});
+      await Plotly.relayout(gd,{'coloraxis.cmax':top,'coloraxis.colorscale':window.meteoPrecipitationMap.colorscale(top)});
       selection=info.initial_selection || {first_hour:info.first_hour, hours:info.intervals.length, member:info.member,
                  start_utc:info.intervals[0][0], end_utc:info.intervals.at(-1)[1]};
       rangeEpoch=Date.parse(selection.start_utc); count=selection.hours; timeline.max=count-1;
