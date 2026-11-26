@@ -148,7 +148,7 @@ internal sealed class ArchiveDownloads : IDisposable
             } };
     }
 
-    public async Task<object[]> FilesAsync(int year, int month, CancellationToken cancellation, string source = "amazon")
+    public async Task<object[]?> FilesAsync(int year, int month, CancellationToken cancellation, string source = "amazon")
     {
         if (source is not ("amazon" or "google" or "cds")) throw new ArgumentException("Выберите Amazon, Google или Copernicus CDS.");
         if (year < 1940 || year > DateTime.UtcNow.Year || month is < 0 or > 12) throw new ArgumentException("Неверный год или месяц.");
@@ -166,10 +166,12 @@ internal sealed class ArchiveDownloads : IDisposable
                 return Snapshot(file);
             }).ToArray();
         }
-        await catalogGate.WaitAsync(cancellation);
+        var entered = false;
         RemoteEra5File[] files;
         try
         {
+            await catalogGate.WaitAsync(cancellation);
+            entered = true;
             if (catalogs.TryGetValue((source, year, month), out var cached) && DateTime.UtcNow - cached.At < TimeSpan.FromHours(6)) files = cached.Files;
             else
             {
@@ -184,8 +186,26 @@ internal sealed class ArchiveDownloads : IDisposable
                 foreach (var file in files) known[file.Key] = file;
             }
         }
-        finally { catalogGate.Release(); }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { return null; }
+        finally { if (entered) catalogGate.Release(); }
         return files.Select(Snapshot).ToArray();
+    }
+
+    private async Task<string?> ReadCatalogPageAsync(Uri url, int attempts, CancellationToken cancellation)
+    {
+        try
+        {
+            for (var attempt = 1; ; attempt++)
+            {
+                try { return await client.GetStringAsync(url, cancellation); }
+                catch (HttpRequestException error) when (attempt < attempts && !cancellation.IsCancellationRequested &&
+                    (error.StatusCode is null || (int)error.StatusCode >= 500))
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(250 * attempt), cancellation);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { return null; }
     }
 
     private async Task<List<RemoteEra5File>> ListMonthAsync(int year, int month, CancellationToken cancellation)
@@ -197,16 +217,8 @@ internal sealed class ArchiveDownloads : IDisposable
         {
             var query = "?list-type=2&max-keys=1000&prefix=" + Uri.EscapeDataString(prefix) +
                 (continuation is null ? "" : "&continuation-token=" + Uri.EscapeDataString(continuation));
-            var catalogUrl = new Uri(bucket, query);
-            string? xml = null;
-            for (var attempt = 0; attempt < 3; attempt++)
-            {
-                try { xml = await client.GetStringAsync(catalogUrl, cancellation); break; }
-                catch (HttpRequestException error) when (attempt < 2 && !cancellation.IsCancellationRequested &&
-                    (error.StatusCode is null || (int)error.StatusCode >= 500))
-                { await Task.Delay(TimeSpan.FromMilliseconds(250 * (attempt + 1)), cancellation); }
-            }
-            if (xml is null) throw new IOException("Не удалось получить каталог NCAR.");
+            var xml = await ReadCatalogPageAsync(new Uri(bucket, query), 3, cancellation);
+            if (xml is null) return [];
             using var reader = XmlReader.Create(new StringReader(xml), new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, MaxCharactersInDocument = 4 * 1048576 });
             var document = XDocument.Load(reader);
             var space = document.Root?.Name.Namespace ?? XNamespace.None;
@@ -239,9 +251,9 @@ internal sealed class ArchiveDownloads : IDisposable
             var query = "?prefix=" + Uri.EscapeDataString(prefix) + "&matchGlob=" + Uri.EscapeDataString(prefix + "**/large_scale_precipitation/surface.nc") +
                 "&maxResults=1000&fields=" + Uri.EscapeDataString("items(name,size,md5Hash,generation),nextPageToken") +
                 (continuation is null ? "" : "&pageToken=" + Uri.EscapeDataString(continuation));
-            using var response = await client.GetAsync(new Uri(arcoCatalog.AbsoluteUri.TrimEnd('/') + query), cancellation);
-            response.EnsureSuccessStatusCode();
-            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellation));
+            var json = await ReadCatalogPageAsync(new Uri(arcoCatalog.AbsoluteUri.TrimEnd('/') + query), 1, cancellation);
+            if (json is null) return [];
+            using var document = JsonDocument.Parse(json);
             if (document.RootElement.TryGetProperty("items", out var items))
                 foreach (var item in items.EnumerateArray())
                 {

@@ -18,6 +18,57 @@ public sealed class ArchiveDownloadTests
     [Theory]
     [InlineData("amazon")]
     [InlineData("google")]
+    public async Task CancelledCatalogRequestCanBeRetried(string source)
+    {
+        using var folder = new TestDirectory();
+        var timeout = TimeSpan.FromSeconds(10);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var upstreamCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requests = 0;
+        await using var remote = await TestRemote.StartAsync(app => app.MapGet("/", async (HttpContext context) =>
+        {
+            if (Interlocked.Increment(ref requests) == 1)
+            {
+                using var registration = context.RequestAborted.Register(() => upstreamCancelled.TrySetResult());
+                started.TrySetResult();
+                await upstreamCancelled.Task.WaitAsync(timeout);
+                return Results.Empty;
+            }
+            return source == "google"
+                ? Results.Json(new { items = new[] { new { name = "raw/date-variable-single_level/2023/01/02/large_scale_precipitation/surface.nc", size = "100" } } })
+                : Results.Text("""
+                    <ListBucketResult>
+                      <Contents>
+                        <Key>e5.oper.fc.sfc.accumu/202301/e5.oper.fc.sfc.accumu.128_142_lsp.ll025sc.2023010106_2023011606.nc</Key>
+                        <Size>100</Size>
+                      </Contents>
+                    </ListBucketResult>
+                    """, "application/xml");
+        }));
+        var data = folder.At("era5");
+        await using var inputs = new GraphCastArchiveInputs(folder.Path, data, folder.At("inputs"), null, new GraphCastRuntime(folder.Path));
+        using var cds = new CdsArchive(remote.Url, "", folder.At("token"));
+        using var downloads = new ArchiveDownloads(data, remote.Url, () => { }, remote.Url, cds, inputs);
+
+        using var inFlight = new CancellationTokenSource(timeout);
+        var request = downloads.FilesAsync(2023, 1, inFlight.Token, source);
+        await started.Task.WaitAsync(timeout);
+
+        using var waiting = new CancellationTokenSource();
+        var queued = downloads.FilesAsync(2023, 1, waiting.Token, source);
+        waiting.Cancel();
+        Assert.Null(await queued.WaitAsync(timeout));
+
+        inFlight.Cancel();
+        Assert.Null(await request.WaitAsync(timeout));
+        await upstreamCancelled.Task.WaitAsync(timeout);
+        Assert.Single((await downloads.FilesAsync(2023, 1, CancellationToken.None, source).WaitAsync(timeout))!);
+        Assert.Equal(2, requests);
+    }
+
+    [Theory]
+    [InlineData("amazon")]
+    [InlineData("google")]
     public async Task RangeDownloadResumesAndPublishesTheOriginalFile(string source)
     {
         using var folder = new TestDirectory();

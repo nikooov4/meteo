@@ -127,7 +127,10 @@ static WebApplication CreateApplication(string[] arguments, string root, string?
     app.MapPost("/api/archive/import", async (HttpRequest request, CancellationToken cancellation) =>
         Results.Json(await imports.ImportAsync(request, cancellation)));
     app.MapGet("/api/archive/files", async (HttpContext context, int year, int month = 0, string source = "amazon") =>
-        source == "graphcast" ? graphcast.Files(year, month) : await downloads.FilesAsync(year, month, context.RequestAborted, source));
+    {
+        var files = source == "graphcast" ? graphcast.Files(year, month) : await downloads.FilesAsync(year, month, context.RequestAborted, source);
+        return files is null ? Results.StatusCode(StatusCodes.Status499ClientClosedRequest) : Results.Ok(files);
+    });
     async Task<IResult> GraphCastPage(string name, HttpContext context)
     {
         var source = Path.Combine(root, "web", name);
