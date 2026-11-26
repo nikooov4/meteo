@@ -71,6 +71,7 @@ async function api(url,body){
 const pending=file=>['queued','downloading','preparing','stopping'].includes(file.preparation?.state);
 const ready=file=>file.compatible||file.preparation?.state==='ready';
 const selection=()=>files.find(file=>file.id===select.value&&ready(file));
+const fileTime=time=>time.slice(0,16).replace('T',' ');
 function placeholder(label){
  const option=document.createElement('option');
  option.value='';option.textContent=label;
@@ -91,7 +92,8 @@ function loadInputs(){
    if(!groups.has(file.archive)){const group=document.createElement('optgroup');group.label=file.archive;groups.set(file.archive,group);select.append(group);}
    const option=document.createElement('option');
    option.value=file.id;
-   option.textContent=file.name+(file.preparation?.state==='ready'?' · Готов для ИИ':'');
+   option.textContent=file.name+(file.start_utc&&file.end_utc
+     ? ' · '+fileTime(file.start_utc)+' — '+fileTime(file.end_utc)+' UTC' : '');
    groups.get(file.archive).append(option);
   }
   select.value=available.some(file=>file.id===selected)?selected:'';

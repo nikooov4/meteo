@@ -66,6 +66,8 @@ public sealed class ForecastTests
         var files = await site.Get("/api/graphcast/inputs");
         Assert.False(files[0].GetProperty("compatible").GetBoolean());
         Assert.True(files[0].GetProperty("prepare").GetBoolean());
+        Assert.Equal(Day.AddHours(-1), files[0].GetProperty("start_utc").GetDateTimeOffset());
+        Assert.Equal(Day.AddHours(23), files[0].GetProperty("end_utc").GetDateTimeOffset());
         Assert.Equal(Day.AddHours(23).ToUnixTimeSeconds(), GraphCastArchiveInputs.OpenArchiveDay(archive).End);
         var multiDay = RasterFixtures.Flat(folder.At("multi-day.nc"), Day, 48, 10);
         Assert.Throws<InvalidDataException>(() => GraphCastArchiveInputs.OpenArchiveDay(multiDay));

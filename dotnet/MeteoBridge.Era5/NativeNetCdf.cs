@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace MeteoBridge.Era5;
 
@@ -51,6 +53,8 @@ internal static class NativeNetCdf
     [DllImport("meteo_netcdf", CallingConvention = CallingConvention.Cdecl)]
     internal static extern int nc_inq_varid(int id, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, out int variable);
     [DllImport("meteo_netcdf", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int nc_inq_vartype(int id, int variable, out int type);
+    [DllImport("meteo_netcdf", CallingConvention = CallingConvention.Cdecl)]
     internal static extern int nc_inq_varndims(int id, int variable, out int count);
     [DllImport("meteo_netcdf", CallingConvention = CallingConvention.Cdecl)]
     internal static extern int nc_inq_vardimid(int id, int variable, [Out] int[] dimensions);
@@ -64,6 +68,12 @@ internal static class NativeNetCdf
     internal static extern int nc_get_att_double(int id, int variable, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [Out] double[] value);
     [DllImport("meteo_netcdf", CallingConvention = CallingConvention.Cdecl)]
     internal static extern int nc_get_var_double(int id, int variable, [Out] double[] values);
+    [DllImport("meteo_netcdf", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int nc_get_var_text(int id, int variable, [Out] byte[] values);
+    [DllImport("meteo_netcdf", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int nc_get_var_string(int id, int variable, [Out] IntPtr[] values);
+    [DllImport("meteo_netcdf", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int nc_free_string(nuint count, IntPtr[] values);
     [DllImport("meteo_netcdf", CallingConvention = CallingConvention.Cdecl)]
     internal static extern int nc_get_vara_float(int id, int variable, nuint[] start, nuint[] count, [Out] float[] values);
     [DllImport("meteo_netcdf", CallingConvention = CallingConvention.Cdecl)]
@@ -135,6 +145,79 @@ internal sealed class NetCdfFile : IDisposable
         if (values.Any(value => !double.IsFinite(value))) throw new InvalidDataException($"Неверные координаты {name}.");
         return values;
     }
+
+    public (DateTimeOffset Start, DateTimeOffset End)? UtcRange(string name)
+    {
+        if (!TryVariable(name, out var variable)) return null;
+        var dimensions = Dimensions(variable);
+        var count = 1;
+        foreach (var dimension in dimensions)
+        {
+            if (dimension.Length == 0 || dimension.Length > 10_000_000 / count) return null;
+            count *= dimension.Length;
+        }
+
+        NativeNetCdf.Check(NativeNetCdf.nc_inq_vartype(Id, variable, out var type));
+        if (type == 2)
+        {
+            if (dimensions.Length == 0) return null;
+            var width = dimensions[^1].Length;
+            var characters = new byte[count];
+            NativeNetCdf.Check(NativeNetCdf.nc_get_var_text(Id, variable, characters));
+            return TextRange(Enumerable.Range(0, count / width)
+                .Select(index => Encoding.UTF8.GetString(characters, index * width, width).TrimEnd('\0', ' ')));
+        }
+        if (type == 12)
+        {
+            var pointers = new IntPtr[count];
+            try
+            {
+                NativeNetCdf.Check(NativeNetCdf.nc_get_var_string(Id, variable, pointers));
+                return TextRange(pointers.Select(pointer => Marshal.PtrToStringUTF8(pointer)));
+            }
+            finally { NativeNetCdf.nc_free_string((nuint)count, pointers); }
+        }
+
+        if (Text(variable, "calendar") is not (null or "standard" or "gregorian" or "proleptic_gregorian")) return null;
+        var units = Regex.Match(Text(variable, "units") ?? "",
+            @"^(nanoseconds?|microseconds?|milliseconds?|seconds?|minutes?|hours?|days?) since (.+)$");
+        if (!units.Success || !TryUtc(units.Groups[2].Value, out var origin)) return null;
+        var multiplier = units.Groups[1].Value.TrimEnd('s') switch
+        {
+            "nanosecond" => 1e-9, "microsecond" => 1e-6, "millisecond" => 1e-3,
+            "minute" => 60, "hour" => 3600, "day" => 86400, _ => 1
+        };
+        var values = new double[count];
+        NativeNetCdf.Check(NativeNetCdf.nc_get_var_double(Id, variable, values));
+        var missing = Numbers(variable, "_FillValue").Concat(Numbers(variable, "missing_value")).ToArray();
+        if (values.Any(value => !double.IsFinite(value) || missing.Contains(value))) return null;
+        var scale = Numbers(variable, "scale_factor").FirstOrDefault(1);
+        var offset = Numbers(variable, "add_offset").FirstOrDefault(0);
+        try
+        {
+            var first = origin.AddSeconds((values.Min() * scale + offset) * multiplier);
+            var last = origin.AddSeconds((values.Max() * scale + offset) * multiplier);
+            return first <= last ? (first, last) : (last, first);
+        }
+        catch (ArgumentException) { return null; }
+    }
+
+    private static (DateTimeOffset Start, DateTimeOffset End)? TextRange(IEnumerable<string?> stamps)
+    {
+        var first = DateTimeOffset.MaxValue;
+        var last = DateTimeOffset.MinValue;
+        foreach (var stamp in stamps)
+        {
+            if (!TryUtc(stamp, out var time)) return null;
+            if (time < first) first = time;
+            if (time > last) last = time;
+        }
+        return first <= last ? (first, last) : null;
+    }
+
+    private static bool TryUtc(string? stamp, out DateTimeOffset time) =>
+        DateTimeOffset.TryParse(stamp, CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out time);
 
     public void Dispose() => NativeNetCdf.Check(NativeNetCdf.nc_close(Id));
 }

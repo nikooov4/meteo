@@ -19,9 +19,11 @@ async function viewer(state, online=true) {
     async fetch(url, options) {
       if(!online)throw TypeError('Failed to fetch');
       if (url.endsWith('/inputs')) return {ok:true,json:async()=>[
-        {id:'daily',name:'archive.nc',archive:'ERA5',prepare:true,preparation:{state}},
+        {id:'daily',name:'archive.nc',archive:'ERA5',prepare:true,preparation:{state},
+          start_utc:'2023-03-09T23:00:00+00:00',end_utc:'2023-03-10T23:00:00+00:00'},
         {id:'other',name:'incompatible.nc',archive:'ERA5',prepare:false,compatible:false},
-        {id:'sample',name:'example.nc',archive:'Подготовленные входы',compatible:true}
+        {id:'sample',name:'example.nc',archive:'Подготовленные входы',compatible:true,
+          start_utc:'2022-01-01T00:00:00Z',end_utc:'2022-01-01T06:00:00Z'}
       ]};
       if (url.endsWith('/status')) return {ok:true,json:async()=>({busy:false,step:0,state:'idle',message:'Готово'})};
       if (url.endsWith('/generate')) {
@@ -41,7 +43,10 @@ test('the archive selection launches generation once, without a separate click',
   const page=await viewer('ready');
   assert.deepEqual(page.starts,[]);
   assert.equal(page.get('input-file').value,'');
-  assert.match(page.get('input-file').children[1].children[0].textContent,/Готов для ИИ/);
+  assert.equal(page.get('input-file').children[1].children[0].textContent,
+    'archive.nc · 2023-03-09 23:00 — 2023-03-10 23:00 UTC');
+  assert.equal(page.get('input-file').children[2].children[0].textContent,
+    'example.nc · 2022-01-01 00:00 — 2022-01-01 06:00 UTC');
   await page.select('daily');
   assert.deepEqual(page.starts,['daily']);
   assert.equal(page.get('input-file').disabled,true);

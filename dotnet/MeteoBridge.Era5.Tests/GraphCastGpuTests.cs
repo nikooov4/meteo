@@ -78,6 +78,10 @@ public sealed class GraphCastGpuTests
         await using var site = await TestSite.StartAsync(folder,["--GraphCast:ArcoFieldsUrl","http://127.0.0.1:1/arco","--Era5:CdsToken="]);
         Assert.False((await site.Get("/api/archive/settings")).GetProperty("cds_configured").GetBoolean());
         Assert.Equal("ready",await PreparationState());
+        var example = (await site.Get("/api/graphcast/inputs")).EnumerateArray()
+            .Single(input => input.GetProperty("name").GetString() == seed);
+        Assert.Equal(new DateTimeOffset(2022, 1, 1, 0, 0, 0, TimeSpan.Zero), example.GetProperty("start_utc").GetDateTimeOffset());
+        Assert.Equal(new DateTimeOffset(2022, 1, 1, 6, 0, 0, TimeSpan.Zero), example.GetProperty("end_utc").GetDateTimeOffset());
         Assert.Equal(12, requestedFields.Keys.Count(key => key.StartsWith("convective_precipitation/")));
         Assert.Contains("temperature/5.0.0.0", requestedFields.Keys);
         Assert.Contains("temperature/11.0.0.0", requestedFields.Keys);
@@ -100,7 +104,12 @@ public sealed class GraphCastGpuTests
             Assert.Equal(181*360,frame.Length);
             Assert.All(frame,value=>Assert.True(float.IsFinite(value) && value>=0));
         }
-        var secondId = await Generate(ArchiveFiles.Id(folder.At("products","graphcast",firstId,"forecast.nc")));
+        var prior = ArchiveFiles.Id(folder.At("products","graphcast",firstId,"forecast.nc"));
+        var priorForecast = (await site.Get("/api/graphcast/inputs")).EnumerateArray()
+            .Single(input => input.GetProperty("id").GetString() == prior);
+        Assert.Equal(reference, priorForecast.GetProperty("start_utc").GetDateTimeOffset());
+        Assert.Equal(reference.AddDays(1), priorForecast.GetProperty("end_utc").GetDateTimeOffset());
+        var secondId = await Generate(prior);
         var second = await site.Get("/api/graphcast/metadata?id="+secondId);
         Assert.True(JsonElement.DeepEquals(metadata.GetProperty("end_utc"),second.GetProperty("start_utc")));
         Assert.Equal(metadata.GetProperty("pid").GetInt32(),second.GetProperty("pid").GetInt32());

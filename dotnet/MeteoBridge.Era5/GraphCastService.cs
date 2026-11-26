@@ -1,12 +1,15 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace MeteoBridge.Era5;
 
 internal sealed record GraphCastRequest(string Id);
 internal sealed record GraphCastInput(string Id, string Name, string Archive, bool Compatible, string? Reason, long Bytes,
-    bool Prepare = false, GraphCastPreparation? Preparation = null);
+    bool Prepare = false, GraphCastPreparation? Preparation = null,
+    [property: JsonPropertyName("start_utc")] DateTimeOffset? StartUtc = null,
+    [property: JsonPropertyName("end_utc")] DateTimeOffset? EndUtc = null);
 
 internal sealed class GraphCastService : IDisposable
 {
@@ -59,6 +62,7 @@ internal sealed class GraphCastService : IDisposable
     {
         var info = new FileInfo(path);
         string? reason = null;
+        DateTimeOffset? start = null, end = null;
         try
         {
             lock (NativeNetCdf.Gate)
@@ -79,6 +83,19 @@ internal sealed class GraphCastService : IDisposable
                     var level = file.TryVariable("level", out _) ? "level" : "pressure_level";
                     if (file.Axis(lat).Length != 181 || file.Axis(lon).Length != 360 || file.Axis(level).Length < 13)
                         reason = "Нужна глобальная сетка 1° и 13 уровней атмосферы";
+                    else if (source != "GrathCast")
+                    {
+                        foreach (var coordinate in new[] { "datetime", "valid_time", "time" })
+                        {
+                            try
+                            {
+                                if (file.UtcRange(coordinate) is not { } range) continue;
+                                (start, end) = range;
+                                break;
+                            }
+                            catch (InvalidDataException) { }
+                        }
+                    }
                 }
             }
         }
@@ -86,8 +103,16 @@ internal sealed class GraphCastService : IDisposable
         { reason = "Не удалось прочитать NetCDF: " + error.Message; }
         var name = info.Name;
         if (source == "GrathCast")
-            name = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(info.DirectoryName!, "metadata.json"))).GetProperty("name").GetString() ?? name;
-        return new GraphCastInput(ArchiveFiles.Id(path), name, source, reason is null, reason, info.Length);
+        {
+            var metadata = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(info.DirectoryName!, "metadata.json")));
+            name = metadata.GetProperty("name").GetString() ?? name;
+            if (metadata.TryGetProperty("start_utc", out var first) && first.TryGetDateTimeOffset(out var firstUtc))
+                start = firstUtc.ToUniversalTime();
+            if (metadata.TryGetProperty("end_utc", out var last) && last.TryGetDateTimeOffset(out var lastUtc))
+                end = lastUtc.ToUniversalTime();
+        }
+        return new GraphCastInput(ArchiveFiles.Id(path), name, source, reason is null, reason, info.Length,
+            StartUtc: start, EndUtc: end);
     }
 
     private GraphCastInput DescribeInput(string path)
@@ -118,7 +143,9 @@ internal sealed class GraphCastService : IDisposable
         var sources = index.Sources.ToDictionary(source => ids[source.Path]);
         return candidates.Select(input => !input.Prepare ? input :
             hours.TryGetValue(input.Id, out var span) && span.Count == 24 && span.Last - span.First == 23 * 3600
-                ? input with { Preparation = archiveInputs.View(new FileInfo(sources[input.Id].Path)) }
+                ? input with { Preparation = archiveInputs.View(new FileInfo(sources[input.Id].Path)),
+                    StartUtc = DateTimeOffset.FromUnixTimeSeconds(span.First),
+                    EndUtc = DateTimeOffset.FromUnixTimeSeconds(span.Last + 3600) }
                 : input with { Prepare = false, Reason = "Нужен архив на 24 непрерывных часа" }).ToArray();
     }
 
