@@ -89,6 +89,8 @@ public sealed class GraphCastGpuTests
             && !key.StartsWith('.') && key.Contains('/')));
         var firstId = await Generate(archiveId);
         var metadata = await site.Get("/api/graphcast/metadata?id="+firstId);
+        Assert.True(File.Exists(folder.At("products", "graphcast", firstId, "era5.nc")));
+        Assert.Equal("era5.nc", metadata.GetProperty("file").GetString());
         Assert.Equal(reference,DateTimeOffset.Parse(metadata.GetProperty("start_utc").GetString()!));
         Assert.Equal(reference.AddDays(1),DateTimeOffset.Parse(metadata.GetProperty("end_utc").GetString()!));
         Assert.Equal(4,metadata.GetProperty("valid_times").GetArrayLength());

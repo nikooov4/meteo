@@ -155,8 +155,11 @@ static WebApplication CreateApplication(string[] arguments, string root, string?
     app.MapPost("/api/graphcast/delete", (GraphCastRequest request) => graphcast.Delete(request.Id));
     app.MapGet("/api/graphcast/metadata", (string id) => graphcast.Metadata(id));
     app.MapGet("/api/graphcast/frame", (string id, int index) => Results.Bytes(graphcast.Frame(id, index), "application/octet-stream"));
-    app.MapGet("/api/graphcast/file", (string id) => Results.File(graphcast.Download(id), "application/x-netcdf",
-        graphcast.Metadata(id).GetProperty("name").GetString()));
+    app.MapGet("/api/graphcast/file", (string id) =>
+    {
+        var (stream, name) = graphcast.Download(id);
+        return Results.File(stream, "application/x-netcdf", name);
+    });
     app.MapPost("/api/archive/download", (DownloadRequest request) => downloads.Start(request.Key));
     app.MapPost("/api/archive/cancel", (DownloadRequest request) => downloads.Cancel(request.Key));
     app.MapGet("/grid", () => new { latitude = session.Current.Index.Latitude, longitude = session.Current.Index.Longitude });

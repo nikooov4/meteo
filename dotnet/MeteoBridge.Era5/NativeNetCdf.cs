@@ -47,6 +47,8 @@ internal static class NativeNetCdf
     [DllImport("meteo_netcdf", CallingConvention = CallingConvention.Cdecl)]
     internal static extern int nc_open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int mode, out int id);
     [DllImport("meteo_netcdf", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int nc_create([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int mode, out int id);
+    [DllImport("meteo_netcdf", CallingConvention = CallingConvention.Cdecl)]
     internal static extern int nc_close(int id);
     [DllImport("meteo_netcdf", CallingConvention = CallingConvention.Cdecl)]
     internal static extern IntPtr nc_strerror(int status);
@@ -78,6 +80,19 @@ internal static class NativeNetCdf
     internal static extern int nc_get_vara_float(int id, int variable, nuint[] start, nuint[] count, [Out] float[] values);
     [DllImport("meteo_netcdf", CallingConvention = CallingConvention.Cdecl)]
     internal static extern int nc_set_var_chunk_cache(int id, int variable, nuint bytes, nuint slots, float preemption);
+    [DllImport("meteo_netcdf", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int nc_def_dim(int id, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, nuint length, out int dimension);
+    [DllImport("meteo_netcdf", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int nc_def_var(int id, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int type, int count,
+        int[] dimensions, out int variable);
+    [DllImport("meteo_netcdf", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int nc_put_att_text(int id, int variable, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, nuint length, byte[] value);
+    [DllImport("meteo_netcdf", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int nc_enddef(int id);
+    [DllImport("meteo_netcdf", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int nc_put_var_double(int id, int variable, double[] values);
+    [DllImport("meteo_netcdf", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int nc_put_var_float(int id, int variable, float[] values);
 }
 
 internal sealed class NetCdfFile : IDisposable

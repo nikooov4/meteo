@@ -67,6 +67,22 @@ internal static class RasterFixtures
         return Netcdf(path, axes, [("lsp",values)], format: 0);
     }
 
+    public static string ModelForecast(string path)
+    {
+        var axes = new[]
+        {
+            ("time", new[] { 6d, 12d, 18d, 24d }, "hours"),
+            ("batch", new[] { 0d }, ""),
+            ("lat", GlobalLat.Reverse().ToArray(), "degrees_north"),
+            ("lon", Enumerable.Range(0, 360).Select(value => (double)value).ToArray(), "degrees_east")
+        };
+        var cellCount = GlobalLat.Length * GlobalLon.Length;
+        var values = Enumerable.Range(0, 4).SelectMany(step => Enumerable.Repeat(step / 1000f, cellCount)).ToArray();
+        values[180 * 360 + 180] = .008f;
+        values[180 * 360 + 181] = -.001f;
+        return Netcdf(path, axes, [("total_precipitation_6hr", values)], format: 0);
+    }
+
     public static Dictionary<string, byte[]> AtmosphericZarr(DateTimeOffset reference)
     {
         var start = reference.AddHours(-11);
@@ -152,7 +168,7 @@ internal static class RasterFixtures
                 {
                     var name = fields[i].Name;
                     NativeNetCdf.Check(nc_def_var(dataset, name, Float, dimensions.Length, dimensions, out fieldIds[i]));
-                    if (name is "LSP" or "lsp") Attribute(dataset, fieldIds[i], "units", "m");
+                    if (name is "LSP" or "lsp" or "total_precipitation_6hr") Attribute(dataset, fieldIds[i], "units", "m");
                     if (name == "LSP") Attribute(dataset, fieldIds[i], "rda_dataset", "ds633.0");
                     if (name == "lsp") Attribute(dataset, fieldIds[i], "standard_name", "lwe_thickness_of_stratiform_precipitation_amount");
                 }

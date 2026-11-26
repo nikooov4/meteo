@@ -90,7 +90,35 @@ public sealed class ForecastTests
         Assert.False((await site.Get("/api/graphcast/status")).GetProperty("busy").GetBoolean());
         Assert.Single((await site.Get("/api/archive/files?source=graphcast&year=2023")).EnumerateArray());
         Assert.Empty((await site.Get("/api/archive/files?source=graphcast&year=2024")).EnumerateArray());
-        Assert.Equal("CDF-test-download", await site.Client.GetStringAsync("/api/graphcast/file?id=" + id));
+        var exportPath = folder.At("products", "graphcast", id, "era5.nc");
+        Assert.False(File.Exists(exportPath));
+        using var download = await site.Client.GetAsync("/api/graphcast/file?id=" + id);
+        download.EnsureSuccessStatusCode();
+        Assert.Equal("application/x-netcdf", download.Content.Headers.ContentType?.MediaType);
+        Assert.Equal("forecast-test.nc", download.Content.Headers.ContentDisposition?.FileNameStar);
+        Assert.Equal(await File.ReadAllBytesAsync(exportPath), await download.Content.ReadAsByteArrayAsync());
+        var metadata = await site.Get("/api/graphcast/metadata?id=" + id);
+        Assert.Equal("era5.nc", metadata.GetProperty("file").GetString());
+        Assert.Equal(new FileInfo(exportPath).Length, metadata.GetProperty("bytes").GetInt64());
+        lock (NativeNetCdf.Gate)
+        {
+            using var file = new NetCdfFile(exportPath);
+            var tp = file.Variable("tp");
+            Assert.Equal(new[] { ("valid_time", 4), ("latitude", 181), ("longitude", 360) }, file.Dimensions(tp));
+            Assert.Equal("m", file.Text(tp, "units"));
+            Assert.Equal("valid_time: sum", file.Text(tp, "cell_methods"));
+            Assert.Equal(new[] { 90d, -90d }, new[] { file.Axis("latitude")[0], file.Axis("latitude")[^1] });
+            Assert.Equal(new[] { 0d, 359d }, new[] { file.Axis("longitude")[0], file.Axis("longitude")[^1] });
+            var bounds = file.Variable(file.Text(file.Variable("valid_time"), "bounds")!);
+            var intervals = new double[8];
+            NativeNetCdf.Check(NativeNetCdf.nc_get_var_double(file.Id, bounds, intervals));
+            var start = Day.ToUnixTimeSeconds();
+            Assert.Equal(Enumerable.Range(0, 4).SelectMany(step => new[] { start + step * 21600d, start + (step + 1) * 21600d }), intervals);
+            Assert.Equal(intervals.Where((_, index) => index % 2 == 1), file.Axis("valid_time"));
+            var values = new float[2];
+            NativeNetCdf.Check(NativeNetCdf.nc_get_vara_float(file.Id, tp, [0, 0, 180], [1, 1, 2], values));
+            Assert.Equal(new[] { .008f, 0 }, values);
+        }
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await site.Upload("/api/graphcast/import?name=invalid.nc", invalid)).StatusCode);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await site.Upload("/api/graphcast/import?name=../invalid.nc", invalid)).StatusCode);
         Assert.Empty(Directory.GetFiles(folder.At("products", "graphcast-inputs")));

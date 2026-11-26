@@ -165,7 +165,7 @@ internal static class TestData
     {
         var id = Guid.NewGuid().ToString("N");
         var directory = Directory.CreateDirectory(folder.At("products", "graphcast", id)).FullName;
-        File.WriteAllBytes(Path.Combine(directory, "forecast.nc"), "CDF-test-download"u8.ToArray());
+        var forecast = RasterFixtures.ModelForecast(Path.Combine(directory, "forecast.nc"));
         var frame = new byte[181 * 360 * 4 * sizeof(float)];
         for (var index = 0; index < 4; index++)
         {
@@ -176,7 +176,7 @@ internal static class TestData
         File.WriteAllText(Path.Combine(directory, "metadata.json"), JsonSerializer.Serialize(new
         {
             id, name = "forecast-test.nc", start_utc = start, end_utc = DateTimeOffset.Parse(start).AddDays(1).ToString("O"),
-            bytes = 17, grid_shape = new[] { 181, 360 }, units = "mm/6h",
+            bytes = new FileInfo(forecast).Length, grid_shape = new[] { 181, 360 }, units = "mm/6h",
             latitude = Enumerable.Range(-90,181).ToArray(), longitude = Enumerable.Range(-180,360).ToArray()
         }));
         return id;

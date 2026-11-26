@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
@@ -190,10 +191,23 @@ internal sealed class GraphCastService : IDisposable
             ?? throw new ArgumentException("Файл GrathCast не найден. Обновите архив.");
     }
 
-    public JsonElement Metadata(string id) => JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(Find(id), "metadata.json")));
+    public JsonElement Metadata(string id) => ReadMetadata(Find(id));
+
+    private static JsonElement ReadMetadata(string directory)
+    {
+        var metadata = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(directory, "metadata.json")));
+        var export = new FileInfo(Path.Combine(directory, ForecastNetCdf.FileName));
+        if (!export.Exists) return metadata;
+        var result = JsonNode.Parse(metadata.GetRawText())!.AsObject();
+        result["file"] = ForecastNetCdf.FileName;
+        result["bytes"] = export.Length;
+        result["map_note"] = "Суммарные осадки tp в метрах за 6 часов. На картах показаны миллиметры за тот же интервал.";
+        return JsonSerializer.SerializeToElement(result);
+    }
+
     public object[] Files(int year = 0, int month = 0) => Directories().Select(path =>
     {
-        var metadata = Metadata(Path.GetFileName(path));
+        var metadata = ReadMetadata(path);
         var date = DateTimeOffset.Parse(metadata.GetProperty("start_utc").GetString()!);
         return (metadata, date);
     }).Where(item => (year == 0 || item.date.Year == year) && (month == 0 || item.date.Month == month))
@@ -212,8 +226,7 @@ internal sealed class GraphCastService : IDisposable
             var directory = Find(id);
             if (activeInput == Path.Combine(directory, "forecast.nc")) throw new ArgumentException("Этот файл используется текущей генерацией.");
             if (new DirectoryInfo(directory).LinkTarget is not null) throw new IOException("Архив не должен быть символической ссылкой.");
-            // Delete only the three known products inside the validated UUID directory.
-            foreach (var name in new[] { "forecast.nc", "frames.bin", "metadata.json" }) File.Delete(Path.Combine(directory, name));
+            DeleteProducts(directory);
             Directory.Delete(directory);
             if (resultId == id) { resultId = null; state = "idle"; message = "Прогноз удалён. Модель готова к генерации"; }
             return new { deleted = true, id };
@@ -229,14 +242,25 @@ internal sealed class GraphCastService : IDisposable
             return delete();
         }
     }
-    public string Download(string id) => Path.Combine(Find(id), "forecast.nc");
+    public (FileStream Stream, string Name) Download(string id)
+    {
+        lock (gate)
+        {
+            var directory = Find(id);
+            var metadata = ReadMetadata(directory);
+            var name = metadata.GetProperty("name").GetString()!;
+            var path = ForecastNetCdf.EnsureExport(directory, metadata);
+            return (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete), name);
+        }
+    }
+
     public byte[] Frame(string id, int index)
     {
-        if (index is < 0 or > 3) throw new ArgumentException("Кадр GrathCast: 0..3.");
+        if (index < 0 || index >= ForecastNetCdf.Steps) throw new ArgumentException("Кадр GrathCast: 0..3.");
         var path = Path.Combine(Find(id), "frames.bin");
-        const int bytes = 181 * 360 * 4;
+        const int bytes = ForecastNetCdf.FrameBytes;
         using var stream = File.OpenRead(path);
-        if (stream.Length != bytes * 4L) throw new InvalidDataException("Повреждены кадры GrathCast.");
+        if (stream.Length != bytes * (long)ForecastNetCdf.Steps) throw new InvalidDataException("Повреждены кадры GrathCast.");
         stream.Position = index * bytes;
         var result = new byte[bytes];
         stream.ReadExactly(result);
@@ -284,9 +308,11 @@ internal sealed class GraphCastService : IDisposable
             await process!.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new
             { id, input = modelInput, source_name = Path.GetFileName(input), output = staging }));
             await process.StandardInput.FlushAsync();
-            await completion.Task.WaitAsync(TimeSpan.FromMinutes(20), lifetime.Token);
+            var metadata = await completion.Task.WaitAsync(TimeSpan.FromMinutes(20), lifetime.Token);
             if (!File.Exists(Path.Combine(staging, "forecast.nc")) || !File.Exists(Path.Combine(staging, "frames.bin")))
                 throw new IOException("Модель не сохранила результат.");
+            lock (gate) { state = "exporting"; message = "Прогноз сохраняется в формате ERA5 NetCDF"; }
+            ForecastNetCdf.EnsureExport(staging, metadata);
             Directory.Move(staging, Path.Combine(archive, id));
             lock (gate) { state = "completed"; message = "Прогноз сохранён в архив GrathCast"; resultId = id; }
         }
@@ -301,13 +327,36 @@ internal sealed class GraphCastService : IDisposable
             {
                 if (Directory.Exists(staging))
                 {
-                    foreach (var name in new[] { "forecast.nc", "frames.bin", "metadata.json" })
-                        File.Delete(Path.Combine(staging, name));
+                    DeleteProducts(staging);
                     if (!Directory.EnumerateFileSystemEntries(staging).Any()) Directory.Delete(staging);
                 }
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
             finally { lock (gate) activeInput = ""; generation.Release(); }
+        }
+    }
+
+    private static void DeleteProducts(string directory)
+    {
+        lock (NativeNetCdf.Gate)
+        {
+            foreach (var name in new[] { "forecast.nc", ForecastNetCdf.FileName, "frames.bin", "metadata.json" })
+                DeleteFile(Path.Combine(directory, name));
+            foreach (var path in Directory.EnumerateFiles(directory, ".era5-*.partial"))
+                if (Regex.IsMatch(Path.GetFileName(path), @"^\.era5-[a-f0-9]{32}\.partial$")) DeleteFile(path);
+        }
+
+        static void DeleteFile(string path)
+        {
+            for (var attempt = 0; ; attempt++)
+            {
+                try { File.Delete(path); return; }
+                catch (IOException error) when (attempt < 10 && OperatingSystem.IsWindows() &&
+                    (error.HResult & 0xffff) is 32 or 33)
+                {
+                    Thread.Sleep(50);
+                }
+            }
         }
     }
 
