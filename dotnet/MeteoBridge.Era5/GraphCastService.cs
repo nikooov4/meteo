@@ -209,15 +209,22 @@ internal sealed class GraphCastService : IDisposable
     {
         var metadata = ReadMetadata(path);
         var date = DateTimeOffset.Parse(metadata.GetProperty("start_utc").GetString()!);
-        return (metadata, date);
+        return (path, metadata, date);
     }).Where(item => (year == 0 || item.date.Year == year) && (month == 0 || item.date.Month == month))
         .OrderByDescending(item => item.date).Select(item => (object)new
         {
             id = item.metadata.GetProperty("id").GetString(), local_id = item.metadata.GetProperty("id").GetString(),
             name = item.metadata.GetProperty("name").GetString(), bytes = item.metadata.GetProperty("bytes").GetInt64(),
+            stored_bytes = FileLength(Path.Combine(item.path, "forecast.nc")) + FileLength(Path.Combine(item.path, ForecastNetCdf.FileName)),
             start_utc = item.metadata.GetProperty("start_utc").GetString(), end_utc = item.metadata.GetProperty("end_utc").GetString(),
             format = "NetCDF", provider = "GrathCast", source = "graphcast", downloaded = true, state = "available"
         }).ToArray();
+
+    private static long FileLength(string path)
+    {
+        var file = new FileInfo(path);
+        return file.Exists ? file.Length : 0;
+    }
 
     public object Delete(string id)
     {

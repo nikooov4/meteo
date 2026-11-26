@@ -223,8 +223,10 @@ function render() {
     main.append(period,name);
     const aside=document.createElement('div'); aside.className='file-aside';
     const size=document.createElement('div'); size.className='size';
-    size.textContent=file.bytes>0 ? (file.bytes/1e6).toFixed(1)+' MB' : file.estimated_bytes>0 ? '≈'+(file.estimated_bytes/1e6).toFixed(1)+' MB' : 'Размер после подготовки';
-    if (!file.bytes && file.estimated_bytes>0) size.title='Оценка по скачанным суточным файлам CDS. Точный размер появится после подготовки.';
+    const displayBytes=file.stored_bytes ?? file.bytes;
+    size.textContent=displayBytes>0 ? (displayBytes/1e6).toFixed(1)+' MB' : file.estimated_bytes>0 ? '≈'+(file.estimated_bytes/1e6).toFixed(1)+' MB' : 'Размер после подготовки';
+    if (file.stored_bytes>0) size.title='Суммарный размер сохранённых файлов NetCDF';
+    else if (!displayBytes && file.estimated_bytes>0) size.title='Оценка по скачанным суточным файлам CDS. Точный размер появится после подготовки.';
     const status=document.createElement('div'); status.className='state'; status.dataset.state=file.state;
     status.textContent=labels[file.state] || file.state;
     if (['downloading','validating','paused'].includes(file.state) && file.bytes>0) {

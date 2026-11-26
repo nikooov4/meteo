@@ -152,7 +152,10 @@ public sealed class ForecastTests
         using var page = await site.Client.GetAsync("/generation");
         Assert.Equal("no-store", page.Headers.CacheControl?.ToString());
         Assert.False((await site.Get("/api/graphcast/status")).GetProperty("busy").GetBoolean());
-        Assert.Single((await site.Get("/api/archive/files?source=graphcast&year=2023")).EnumerateArray());
+        const string archive = "/api/archive/files?source=graphcast&year=2023";
+        var forecastBytes = new FileInfo(folder.At("products", "graphcast", id, "forecast.nc")).Length;
+        var beforeExport = Assert.Single((await site.Get(archive)).EnumerateArray());
+        Assert.Equal(forecastBytes, beforeExport.GetProperty("stored_bytes").GetInt64());
         Assert.Empty((await site.Get("/api/archive/files?source=graphcast&year=2024")).EnumerateArray());
         var exportPath = folder.At("products", "graphcast", id, "era5.nc");
         Assert.False(File.Exists(exportPath));
@@ -163,7 +166,11 @@ public sealed class ForecastTests
         Assert.Equal(await File.ReadAllBytesAsync(exportPath), await download.Content.ReadAsByteArrayAsync());
         var metadata = await site.Get("/api/graphcast/metadata?id=" + id);
         Assert.Equal("era5.nc", metadata.GetProperty("file").GetString());
-        Assert.Equal(new FileInfo(exportPath).Length, metadata.GetProperty("bytes").GetInt64());
+        var exportBytes = new FileInfo(exportPath).Length;
+        Assert.Equal(exportBytes, metadata.GetProperty("bytes").GetInt64());
+        var afterExport = Assert.Single((await site.Get(archive)).EnumerateArray());
+        Assert.Equal(forecastBytes + exportBytes, afterExport.GetProperty("stored_bytes").GetInt64());
+        Assert.Equal(exportBytes, afterExport.GetProperty("bytes").GetInt64());
         lock (NativeNetCdf.Gate)
         {
             using var file = new NetCdfFile(exportPath);
